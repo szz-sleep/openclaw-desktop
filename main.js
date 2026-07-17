@@ -127,12 +127,50 @@ ipcMain.handle('models:default', () => {
 });
 
 // --- Chat SSE ---
-ipcMain.on('chat:send', (event, { sessionKey, messages, model }) => {
+ipcMain.on('chat:send', (event, { sessionKey, messages, model, attachments }) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   const token = getToken();
   // Gateway only accepts 'openclaw' or 'openclaw/<agentId>', not provider/model IDs
   const apiModel = (model && model.startsWith('openclaw')) ? model : 'openclaw';
-  const body = JSON.stringify({ model: apiModel, messages, stream: true });
+  // If attachments are provided, convert them to base64 content in messages
+  let processedMessages = messages;
+  if (attachments && attachments.length > 0) {
+    processedMessages = messages.map(function(m) {
+      if (m.role !== 'user') return m;
+      // Extract pure text content, stripping attachment indicator like "(N 个附件)"
+      var pureText = m.content.replace(/\n\n\(\d+ 个附件\)/,'').replace(/^\(.*?个附件\)/,'').trim();
+      var contentParts = [];
+      if (pureText) {
+        contentParts.push({ type: 'text', text: pureText });
+      }
+      attachments.forEach(function(att) {
+        if (att.previewUrl) {
+          // Image attachment: strip data URI prefix to get base64
+          var base64Data = att.dataUrl.replace(/^data:[^;]+;base64,/, '');
+          var mimeType = att.mimeType || 'image/jpeg';
+          contentParts.push({ type: 'image_url', image_url: { url: 'data:' + mimeType + ';base64,' + base64Data } });
+        } else {
+          // File attachment: include as text describing the file, with base64 as fallback
+          var base64Data = att.dataUrl.replace(/^data:[^;]+;base64,/, '');
+          var mimeType = att.mimeType || 'application/octet-stream';
+          var fileName = att.fileName || 'file';
+          // Try image_url for images that lost their previewUrl flag
+          if (mimeType.startsWith('image/')) {
+            contentParts.push({ type: 'image_url', image_url: { url: 'data:' + mimeType + ';base64,' + base64Data } });
+          } else {
+            // For non-image files, include as text with file info
+            contentParts.push({ type: 'text', text: '[附件: ' + fileName + ' (' + (att.sizeBytes ? (att.sizeBytes / 1024).toFixed(1) + ' KB' : '') + ')]' });
+          }
+        }
+      });
+      // If no content parts at all, use original text
+      if (contentParts.length === 0) {
+        contentParts.push({ type: 'text', text: m.content });
+      }
+      return { role: m.role, content: contentParts };
+    });
+  }
+  const body = JSON.stringify({ model: apiModel, messages: processedMessages, stream: true });
   const req = http.request({
     hostname: '127.0.0.1', port: 18789, path: '/v1/chat/completions', method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}`, 'x-openclaw-session-key': sessionKey },

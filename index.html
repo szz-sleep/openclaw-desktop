@@ -73,11 +73,25 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 .dots span:nth-child(3){animation-delay:0.4s}
 @keyframes dot{0%,80%,100%{opacity:0.2}40%{opacity:1}}
 .input-area{border-top:1px solid var(--bd);background:var(--bg1);padding:10px 20px 14px}
-.input-box{display:flex;align-items:flex-end;gap:8px;padding:10px 14px;border-radius:12px;background:var(--bg0);border:1px solid var(--bd)}
+.input-wrapper{position:relative}
+.input-box{display:flex;align-items:flex-end;gap:6px;padding:10px 14px;border-radius:12px;background:var(--bg0);border:1px solid var(--bd);transition:border-color 0.2s}
+.input-box.drag-over{border-color:var(--ac);background:color-mix(in srgb,var(--ac) 8%,var(--bg0))}
+.attach-btn{width:30px;height:30px;border-radius:8px;border:none;background:transparent;color:var(--tx2);cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:all 0.2s}
+.attach-btn:hover{background:var(--bg-hover);color:var(--ac)}
+.attach-btn svg{width:18px;height:18px}
 .input-box textarea{flex:1;border:none;outline:none;resize:none;background:transparent;color:var(--tx0);font-size:14px;line-height:1.5;font-family:inherit;padding:4px 0;max-height:160px}
 .send-btn{width:34px;height:34px;border-radius:10px;border:none;background:var(--ac);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;transition:all 0.3s}
 .send-btn.breathing{animation:breathe 1.2s ease-in-out infinite;pointer-events:none;opacity:0.6}
 @keyframes breathe{0%,100%{transform:scale(1);opacity:0.6}50%{transform:scale(1.15);opacity:1}}
+.attachment-bar{display:flex;flex-wrap:wrap;gap:6px;padding:0 0 6px 0;min-height:0;overflow:hidden;transition:max-height 0.2s ease}
+.attachment-item{display:inline-flex;align-items:center;gap:4px;padding:4px 8px 4px 4px;border-radius:8px;background:var(--bg2);border:1px solid var(--bd);font-size:12px;color:var(--tx1);max-width:200px;position:relative}
+.attachment-item img{width:28px;height:28px;border-radius:6px;object-fit:cover}
+.attachment-item .att-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.attachment-item .att-remove{background:none;border:none;color:var(--tx2);cursor:pointer;padding:0 2px;font-size:14px;line-height:1;border-radius:3px}
+.attachment-item .att-remove:hover{color:var(--dn);background:rgba(239,68,68,0.1)}
+.drop-overlay{display:none;position:absolute;inset:0;background:rgba(59,130,246,0.08);border:2px dashed var(--ac);border-radius:12px;z-index:10;align-items:center;justify-content:center;pointer-events:none}
+.drop-overlay.show{display:flex}
+.drop-overlay-text{font-size:14px;color:var(--ac);font-weight:500}
 ::-webkit-scrollbar{width:6px}
 ::-webkit-scrollbar-track{background:transparent}
 ::-webkit-scrollbar-thumb{background:var(--bd);border-radius:3px}
@@ -125,14 +139,86 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;b
 </div>
 </div>
 <div class="messages" id="messages"><div class="welcome">选择左侧会话开始对话</div></div>
-<div class="input-area"><div class="input-box">
+<div class="input-area">
+<div class="input-wrapper" id="inputWrapper">
+<div class="drop-overlay" id="dropOverlay"><span class="drop-overlay-text">📎 拖放文件到此处</span></div>
+<div class="attachment-bar" id="attachmentBar"></div>
+<div class="input-box">
+<button class="attach-btn" id="attachBtn" title="添加附件">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+</button>
+<input type="file" id="fileInput" accept="image/*,audio/*,application/pdf,text/*,.csv,.json,.md,.txt,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx" multiple style="display:none">
 <textarea id="input" placeholder="输入消息..." rows="1"></textarea>
 <button class="send-btn" id="sendBtn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg></button>
-</div></div>
+</div>
+</div>
+</div>
 </div>
 </div>
 <script>
 var sessions=[],activeKey=null,messages=[],models=[],selectedModel='',streaming=false,streamedContent='',openMenuKey=null,pinnedKeys={},pendingCreate=false;
+
+// ===== File Upload Features (global scope) =====
+var attachments=[],attIdCounter=0;
+var VIDEO_EXTS=['.avi','.m4v','.mov','.mp4','.mpeg','.mpg','.webm'];
+function isVideoFile(f){return VIDEO_EXTS.some(function(e){return f.name.toLowerCase().endsWith(e);})}
+function isImageFile(f){return f.type&&f.type.startsWith('image/');}
+function genAttId(){return 'att-'+(++attIdCounter)+'-'+Date.now();}
+
+function fileToAttachment(file){
+  return new Promise(function(resolve){
+    var reader=new FileReader();
+    reader.onload=function(){
+      resolve({id:genAttId(),mimeType:file.type||'application/octet-stream',fileName:file.name||'',sizeBytes:file.size,dataUrl:reader.result,previewUrl:isImageFile(file)?reader.result:null});
+    };
+    reader.onerror=function(){resolve(null);};
+    reader.readAsDataURL(file);
+  });
+}
+
+function addFiles(files){
+  var arr=Array.prototype.slice.call(files);
+  var promises=arr.filter(function(f){return !isVideoFile(f);}).map(function(f){return fileToAttachment(f);});
+  Promise.all(promises).then(function(results){
+    results.forEach(function(a){if(a)attachments.push(a);});
+    renderAttachments();
+  });
+}
+
+function removeAttachment(id){
+  attachments=attachments.filter(function(a){return a.id!==id;});
+  renderAttachments();
+}
+
+function renderAttachments(){
+  var bar=document.getElementById('attachmentBar');
+  if(!bar)return;
+  if(attachments.length===0){bar.innerHTML='';return;}
+  var h='';
+  for(var i=0;i<attachments.length;i++){
+    var a=attachments[i];
+    if(a.previewUrl){
+      h+='<div class="attachment-item" data-att-id="'+a.id+'"><img src="'+a.previewUrl+'" alt=""><span class="att-name">'+esc(a.fileName)+'</span><button class="att-remove" onclick="removeAttachment(\''+a.id+'\')" title="移除">&times;</button></div>';
+    } else {
+      h+='<div class="attachment-item" data-att-id="'+a.id+'"><span style="font-size:14px">📄</span><span class="att-name">'+esc(a.fileName)+'</span><button class="att-remove" onclick="removeAttachment(\''+a.id+'\')" title="移除">&times;</button></div>';
+    }
+  }
+  bar.innerHTML=h;
+}
+
+function setupAttachmentRemoveHandler(){
+  var bar=document.getElementById('attachmentBar');
+  if(!bar)return;
+  bar.addEventListener('click',function(e){
+    var btn=e.target.closest('.att-remove');
+    if(!btn)return;
+    var item=btn.closest('.attachment-item');
+    if(!item)return;
+    var id=item.getAttribute('data-att-id');
+    if(id)removeAttachment(id);
+  });
+}
+// ===== End File Upload Features =====
 var IC={
 chat:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="opacity:0.4;flex-shrink:0"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
 pin:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
@@ -151,6 +237,8 @@ document.getElementById('input').onkeydown=function(e){if(e.key==='Enter'&&!e.sh
 document.getElementById('input').oninput=function(){this.style.height='auto';this.style.height=Math.min(this.scrollHeight,120)+'px';};
 document.getElementById('sendBtn').onclick=sendMsg;
 document.getElementById('modelBtn').onclick=toggleModelMenu;
+
+
 document.documentElement.className=localStorage.getItem('oc-theme')||'light';
 try{pinnedKeys=JSON.parse(localStorage.getItem('oc-pinned')||'{}');}catch{pinnedKeys={};}
 sessions=await oc.listSessions();
@@ -195,6 +283,68 @@ if(openMenuKey){var si=e.target.closest('.session-item[data-key="'+openMenuKey+'
 var mm=document.getElementById('modelMenu'),mb=document.getElementById('modelBtn');
 if(mm&&mm.style.display==='block'&&!mm.contains(e.target)&&!mb.contains(e.target))mm.style.display='none';
 });
+
+// ===== File Upload Event Handlers =====
+var fileInput=document.getElementById('fileInput');
+var attachBtn=document.getElementById('attachBtn');
+attachBtn.onclick=function(){fileInput.click();};
+fileInput.onchange=function(){
+  if(this.files&&this.files.length>0){
+    addFiles(this.files);
+    this.value='';
+  }
+};
+
+// Drag & drop on input wrapper
+var wrapper=document.getElementById('inputWrapper');
+var dropOverlay=document.getElementById('dropOverlay');
+var preventDrop=false;
+wrapper.addEventListener('dragover',function(e){
+  e.preventDefault();
+  if(preventDrop)return;
+  preventDrop=true;
+  dropOverlay.classList.add('show');
+});
+wrapper.addEventListener('dragleave',function(e){
+  preventDrop=false;
+  dropOverlay.classList.remove('show');
+});
+wrapper.addEventListener('drop',function(e){
+  e.preventDefault();
+  preventDrop=false;
+  dropOverlay.classList.remove('show');
+  if(e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files.length>0){
+    addFiles(e.dataTransfer.files);
+  }
+});
+
+// Paste image from clipboard
+document.getElementById('input').addEventListener('paste',function(e){
+  var items=e.clipboardData&&e.clipboardData.items;
+  if(!items)return;
+  var imageItems=[];
+  for(var i=0;i<items.length;i++){
+    if(items[i].type.startsWith('image/')){
+      imageItems.push(items[i]);
+    }
+  }
+  if(imageItems.length>0){
+    e.preventDefault();
+    for(var j=0;j<imageItems.length;j++){
+      var file=imageItems[j].getAsFile();
+      if(!file)continue;
+      if(!file.name){
+        var ext=file.type.split('/')[1]||'png';
+        file=new File([file],'pasted-image.'+ext,{type:file.type});
+      }
+      fileToAttachment(file).then(function(att){
+        if(att){attachments.push(att);renderAttachments();}
+      });
+    }
+  }
+});
+// ===== End File Upload Event Handlers =====
+setupAttachmentRemoveHandler();
 }
 
 function renderSidebar(){
@@ -298,36 +448,56 @@ function sendMsg(){
   var inp=document.getElementById('input');
   var btn=document.getElementById('sendBtn');
   var t=inp.value.trim();
-  if(!t)return;
+  if(!t&&attachments.length===0)return;
   if(streaming)return;
   if(!activeKey){
     // No active session and not in pending state - do nothing
     return;
   }
-  // Pending session: send directly with optimistic key, Gateway auto-creates the real session
-  if(pendingCreate){
-    pendingCreate=false;
-    messages=[{id:'u'+Date.now(),role:'user',content:t}];
-    inp.value='';
-    inp.style.height='auto';
-    streaming=true;
-    streamedContent='';
-    renderMessages();
-    scrollBottom();
-    var ap=messages.map(function(m){return{role:m.role,content:m.content};});
-    oc.sendChat(activeKey,ap,selectedModel);
-    return;
+  // Save attachments before clearing
+  var savedAtts=attachments.slice();
+  var hasAttachments=savedAtts.length>0;
+  
+  // Build display content: text + attachment indicators
+  var displayText=t;
+  if(hasAttachments){
+    var attLabels=savedAtts.map(function(a){return a.previewUrl?'🖼️ '+a.fileName:'📎 '+a.fileName;});
+    if(displayText){
+      displayText=displayText+'\n\n('+attLabels.length+' 个附件)';
+    } else {
+      displayText='('+attLabels.join(', ')+')';
+    }
   }
   btn.classList.add('breathing');
-  messages.push({id:'u'+Date.now(),role:'user',content:t});
-  inp.value='';
-  inp.style.height='auto';
   streaming=true;
   streamedContent='';
-  renderMessages();
-  scrollBottom();
-  var ap=messages.map(function(m){return{role:m.role,content:m.content};});
-  oc.sendChat(activeKey,ap,selectedModel);
+  inp.value='';
+  inp.style.height='auto';
+  attachments=[];
+  renderAttachments();
+  
+  // Build the messages array to send
+  var sendMsgs;
+  if(pendingCreate){
+    // New session: only this user message
+    pendingCreate=false;
+    messages=[{id:'u'+Date.now(),role:'user',content:displayText}];
+    sendMsgs=messages;
+    renderMessages();
+    scrollBottom();
+  } else {
+    // Existing session: append user message
+    messages.push({id:'u'+Date.now(),role:'user',content:displayText});
+    sendMsgs=messages;
+    renderMessages();
+    scrollBottom();
+  }
+  // Send via IPC
+  if(hasAttachments){
+    oc.sendChatWithAttachments(activeKey,sendMsgs,savedAtts,selectedModel);
+  } else {
+    oc.sendChat(activeKey,sendMsgs,selectedModel);
+  }
 }
 
 function updateModelBtn(){var b=document.getElementById('modelBtn');var m=models.find(function(x){return x.id===selectedModel;});b.textContent=m?(m.provider==='33'?m.name:m.provider+'/'+m.name):(selectedModel||'Model');}
@@ -339,7 +509,7 @@ function escText(s){return esc(s).replace(/\n/g,'<br>');}
 function fmtTokens(n){if(!n)return'';if(n>=1e6)return(n/1e6).toFixed(1)+'M';if(n>=1e3)return Math.round(n/1e3)+'K';return String(n);}
 function mdToHtml(s){if(!s)return'';s=esc(s);s=s.replace(/```(\w*)\n([\s\S]*?)```/g,'<pre><code>$2</code></pre>');s=s.replace(/`([^`]+)`/g,'<code>$1</code>');s=s.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');s=s.replace(/\*([^*]+)\*/g,'<em>$1</em>');s=s.replace(/^### (.+)$/gm,'<h3>$1</h3>');s=s.replace(/^## (.+)$/gm,'<h2>$1</h2>');s=s.replace(/^# (.+)$/gm,'<h1>$1</h1>');s=s.replace(/^- (.+)$/gm,'<li>$1</li>');s=s.replace(/((?:<li>.*<\/li>\n?)+)/g,'<ul>$1</ul>');s=s.replace(/\n/g,'<br>');return s;}
 
-window.selectSession=selectSession;window.toggleMenu=toggleMenu;window.pinSession=pinSession;window.startRename=startRename;window.clearLabel=clearLabel;window.exportSession=exportSession;window.deleteSession=deleteSession;window.sendMsg=sendMsg;window.toggleModelMenu=toggleModelMenu;window.selectModel=selectModel;
+window.selectSession=selectSession;window.toggleMenu=toggleMenu;window.pinSession=pinSession;window.startRename=startRename;window.clearLabel=clearLabel;window.exportSession=exportSession;window.deleteSession=deleteSession;window.sendMsg=sendMsg;window.toggleModelMenu=toggleModelMenu;window.selectModel=selectModel;window.removeAttachment=removeAttachment;window.renderAttachments=renderAttachments;window.setupAttachmentRemoveHandler=setupAttachmentRemoveHandler;
 init();
 </script>
 </body>
